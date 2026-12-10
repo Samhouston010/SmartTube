@@ -113,6 +113,17 @@ jobs:
         run: |
           test -f common/src/main/java/com/liskovsoft/smartyoutubetv2/common/exoplayer/other/TranslatingDataSource.java
           grep -q "TranslatingDataSource" common/src/main/java/com/liskovsoft/smartyoutubetv2/common/exoplayer/ExoMediaSourceFactory.java
+          # Present in the file is not enough: it must be what buildDataSourceFactory RETURNS.
+          # Upstream could add an earlier return (the SABR/OkHttp path) and leave the wrapper dead,
+          # which would silently ship a build using YouTube's own auto-translate again.
+          F=common/src/main/java/com/liskovsoft/smartyoutubetv2/common/exoplayer/ExoMediaSourceFactory.java
+          BODY=$(awk '/buildDataSourceFactory\(boolean useBandwidthMeter, int readTimeoutMs\)/,/^    \}/' "$F")
+          echo "$BODY"
+          test "$(echo "$BODY" | grep -c 'return ')" -ge 1
+          if [ "$(echo "$BODY" | grep 'return ' | grep -cv TranslatingDataSource)" -ne 0 ]; then
+            echo "::error::buildDataSourceFactory can return without TranslatingDataSource -- re-anchor the hook"
+            exit 1
+          fi
 
       # Same for hold-BACK -> Persiana: no release without it, so the TV keeps the last working version.
       - name: Make sure the hold-BACK-to-Persiana hook is in this build
@@ -128,6 +139,10 @@ jobs:
         run: |
           sed -i "s#<item>.*</item>#<item>https://github.com/${{ github.repository }}/releases/latest/download/update.json</item>#" common/src/ststable/res/values/update_urls.xml
           cat common/src/ststable/res/values/update_urls.xml
+          # A silent no-op here would ship a build whose in-app updater installs UPSTREAM over our
+          # patches (exactly what we spent 2026-12-09 chasing). Fail the build instead.
+          grep -q "${{ github.repository }}/releases/latest/download/update.json" common/src/ststable/res/values/update_urls.xml
+          ! grep -q "yuliskov" common/src/ststable/res/values/update_urls.xml
 
       # Real, increasing versionCode from the tag: "32.68" -> 32068 (always above upstream's own
       # ~2xxx codes, so it also updates over the hand-built 32.68.1 = 2459).
